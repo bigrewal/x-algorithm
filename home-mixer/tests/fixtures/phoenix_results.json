@@ -1,0 +1,98 @@
+{
+  "generated_at": "2026-07-19T20:48:58.601849+00:00",
+  "user_id": 12345,
+  "history_items": 3,
+  "corpus_size": 84564,
+  "embedding_dimensions": 128,
+  "retrieved_count": 4,
+  "score_weights": {
+    "favorite": 1.0,
+    "reply": 0.5,
+    "repost": 0.3,
+    "dwell": 0.2
+  },
+  "ranked_candidates": [
+    {
+      "rank": 1,
+      "retrieval_rank": 1,
+      "post_id": 2055335444297011304,
+      "author_id": 123,
+      "topics": [
+        "Sports",
+        "NBA"
+      ],
+      "post_url": "https://x.com/a/status/2055335444297011304",
+      "weighted_score": 0.8,
+      "retrieval_score": 0.9382262825965881,
+      "engagement_probabilities": {
+        "favorite": 0.240234375,
+        "reply": 0.0008544921875,
+        "quote": 0.0002956390380859375,
+        "repost": 0.006103515625,
+        "dwell": 0.54296875,
+        "video_quality_view": 0.11279296875
+      }
+    },
+    {
+      "rank": 2,
+      "retrieval_rank": 2,
+      "post_id": 2055363262837821760,
+      "author_id": 123,
+      "topics": [
+        "Sports"
+      ],
+      "post_url": "https://x.com/a/status/2055363262837821760",
+      "weighted_score": 0.7,
+      "retrieval_score": 0.9157853722572327,
+      "engagement_probabilities": {
+        "favorite": 0.2314453125,
+        "reply": 0.000217437744140625,
+        "quote": 0.00004553794860839844,
+        "repost": 0.0025482177734375,
+        "dwell": 0.48046875,
+        "video_quality_view": 0.125
+      }
+    },
+    {
+      "rank": 3,
+      "retrieval_rank": 3,
+      "post_id": 2055381228870594706,
+      "author_id": 234,
+      "topics": [
+        "Sports",
+        "NHL"
+      ],
+      "post_url": "https://x.com/a/status/2055381228870594706",
+      "weighted_score": 0.5,
+      "retrieval_score": 0.9104607701301575,
+      "engagement_probabilities": {
+        "favorite": 0.1728515625,
+        "reply": 0.000148773193359375,
+        "quote": 0.00009012222290039062,
+        "repost": 0.007354736328125,
+        "dwell": 0.51171875,
+        "video_quality_view": 0.1318359375
+      }
+    },
+    {
+      "rank": 4,
+      "retrieval_rank": 4,
+      "post_id": 2055366786909122690,
+      "author_id": 345,
+      "topics": [
+        "Sports"
+      ],
+      "post_url": "https://x.com/a/status/2055366786909122690",
+      "weighted_score": 0.1,
+      "retrieval_score": 0.933915376663208,
+      "engagement_probabilities": {
+        "favorite": 0.142578125,
+        "reply": 0.00020313262939453125,
+        "quote": 0.00006198883056640625,
+        "repost": 0.0025482177734375,
+        "dwell": 0.32421875,
+        "video_quality_view": 0.15234375
+      }
+    }
+  ]
+}

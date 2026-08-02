@@ -1,17 +1,7 @@
-pub mod ads;
-mod candidate_hydrators;
-pub mod candidate_pipeline;
-mod filters;
-mod for_you_server;
-pub mod models;
-mod query_hydrators;
-mod scored_posts_server;
-pub mod scorers;
-mod selectors;
-pub mod server;
-mod side_effects;
-mod sources;
+//! Local Home Mixer library.
+//!
+//! The production modules remain in this directory as architectural reference,
+//! but are intentionally outside the local compilation graph until their X-only
+//! dependencies have been replaced.
 
-pub use for_you_server::ForYouFeedServer;
-pub use scored_posts_server::ScoredPostsServer;
-pub use server::{HomeMixerConfig, HomeMixerServer};
+pub mod local;

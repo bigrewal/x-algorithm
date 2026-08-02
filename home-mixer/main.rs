@@ -1,63 +1,48 @@
-use std::time::Duration;
+use std::path::PathBuf;
 
 use clap::Parser;
-use xai_dark_traffic::RejectDarkTrafficLayer;
-use xai_home_mixer::dark_traffic_setup;
-use xai_home_mixer::params;
-use xai_home_mixer::{HomeMixerConfig, HomeMixerServer};
-use xai_home_mixer_proto as pb;
-use xai_x_rpc::grpc_client::TlsMode;
-use xai_x_rpc::wily_lookup_service::ShardCoordinate;
-use xai_x_service_builder::XServiceBuilder;
+use home_mixer::local::{LocalConfig, run};
 
-#[derive(Parser, Debug)]
-#[command(about = "HomeMixer gRPC Server")]
+#[derive(Debug, Parser)]
+#[command(about = "Run Home Mixer locally")]
 struct Args {
-    #[arg(long, default_value_t = 50051u16)]
-    grpc_port: u16,
-    #[arg(long, default_value_t = 9090u16)]
-    metrics_port: u16,
-    #[arg(long, default_value_t = -1)]
-    shard_coordinate: i16,
-    #[arg(long, default_value_t = 500)]
-    shard_total_size: u16,
-    #[arg(long, default_value = "atla")]
-    datacenter: String,
-    #[arg(long, default_value = "")]
-    otel_endpoint: String,
-}
+    /// Phoenix ranked-result JSON to use as the candidate source.
+    #[arg(long)]
+    input: PathBuf,
 
-fn parse_shard(args: &Args) -> Option<ShardCoordinate> {
-    if args.shard_coordinate >= 0 {
-        Some(ShardCoordinate {
-            ordinal: args.shard_coordinate as u16,
-            total_size: args.shard_total_size,
-        })
-    } else {
-        None
-    }
+    /// JSON file that will receive the selected local feed.
+    #[arg(long, default_value = "home-mixer/results/feed.json")]
+    output: PathBuf,
+
+    /// Maximum number of candidates to include in the feed.
+    #[arg(long, default_value_t = 20)]
+    result_size: usize,
+
+    /// Drop candidates whose Phoenix weighted score is below this value.
+    #[arg(long, default_value_t = 0.0)]
+    minimum_score: f64,
+
+    /// Exponential penalty applied to repeated authors.
+    #[arg(long, default_value_t = 0.5)]
+    author_diversity_decay: f64,
+
+    /// Lower bound for the repeated-author score multiplier.
+    #[arg(long, default_value_t = 0.2)]
+    author_diversity_floor: f64,
 }
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
-    let shard_coordinate = parse_shard(&args);
 
-    xai_stringcenter::init_from_file(params::STRINGCENTER_BUNDLE_PATH);
+    let config = LocalConfig {
+        input: args.input,
+        output: args.output,
+        result_size: args.result_size,
+        minimum_score: args.minimum_score,
+        author_diversity_decay: args.author_diversity_decay,
+        author_diversity_floor: args.author_diversity_floor,
+    };
 
-    XServiceBuilder::new("home-mixer")
-        .grpc_port(args.grpc_port)
-        .metrics_port(args.metrics_port)
-        .datacenter(args.datacenter)
-        .otel_endpoint(args.otel_endpoint)
-        .with_featureswitches(params::FS_PATH, true)
-        .with_decider(params::decider_path(), None)
-        .with_tls(TlsMode::server_mtls_from_env()?)
-        .with_max_connection_age(Duration::from_secs(300))
-        .with_reflection(pb::FILE_DESCRIPTOR_SET)
-        .with_layer(dark_traffic_setup::resolve_layer())
-        .with_layer(RejectDarkTrafficLayer::from_env())
-        .http_routes(xai_profiling::profiling_router())
-        .run::<HomeMixerServer>(HomeMixerConfig { shard_coordinate })
-        .await
+    run(config).await
 }
