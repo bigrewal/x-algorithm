@@ -1,5 +1,5 @@
+use async_trait::async_trait;
 use std::any::{Any, type_name_of_val};
-use tonic::async_trait;
 
 use crate::candidate_pipeline::{PipelineCandidate, PipelineQuery};
 use crate::util;
@@ -16,7 +16,6 @@ where
         true
     }
 
-    #[xai_stats_macro::receive_stats(size=Bucket500To1000)]
     #[tracing::instrument(skip_all, name = "source", fields(name = self.name()))]
     async fn run(&self, query: &Q) -> Result<Vec<C>, String> {
         match self.source(query).await {

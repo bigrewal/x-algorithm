@@ -1,7 +1,7 @@
 use crate::candidate_pipeline::{PipelineCandidate, PipelineQuery};
 use crate::util;
+use async_trait::async_trait;
 use std::any::type_name_of_val;
-use tonic::async_trait;
 use tracing::warn;
 
 /// Scorers update candidate fields (like a score field) and run sequentially
@@ -16,7 +16,6 @@ where
         true
     }
 
-    #[xai_stats_macro::receive_stats]
     #[tracing::instrument(skip_all, name = "scorer", fields(name = self.name()))]
     async fn run(&self, query: &Q, candidates: &[C]) -> Vec<Result<C, String>> {
         let scored = self.score(query, candidates).await;

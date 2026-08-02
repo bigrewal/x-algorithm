@@ -7,16 +7,12 @@ use crate::selector::Selector;
 use crate::side_effect::{SideEffect, SideEffectInput};
 use crate::source::Source;
 use crate::util;
+use async_trait::async_trait;
 use futures::future::join_all;
 use std::any::type_name_of_val;
 use std::sync::Arc;
 use std::time::Instant;
-use tonic::async_trait;
 use tracing::{Span, field::Empty, info};
-use xai_stats_receiver::{HistogramBuckets, global_stats_receiver};
-
-const FINAL_RESULT_SIZE_SCOPE: [(&str, &str); 1] = [("requests", "result_size")];
-const FINAL_RESULT_EMPTY_SCOPE: [(&str, &str); 1] = [("requests", "result_empty")];
 
 #[derive(Copy, Clone, Debug)]
 pub enum PipelineStage {
@@ -56,10 +52,11 @@ impl<Q: Default, C> PipelineResult<Q, C> {
         }
     }
 }
-pub trait PipelineQuery: Clone + Send + Sync + 'static {
-    fn params(&self) -> &xai_feature_switches::Params;
-    fn decider(&self) -> Option<&xai_decider::Decider>;
-}
+/// Marker trait for query types accepted by a candidate pipeline.
+///
+/// Production feature-switch and decider integrations belong in concrete
+/// query types and components rather than in this generic local contract.
+pub trait PipelineQuery: Clone + Send + Sync + 'static {}
 
 pub trait PipelineCandidate: Clone + Send + Sync + 'static {}
 impl<T> PipelineCandidate for T where T: Clone + Send + Sync + 'static {}
@@ -85,7 +82,6 @@ where
     fn result_size(&self) -> usize;
     fn finalize(&self, _query: &Q, _candidates: &mut Vec<C>) {}
 
-    #[xai_stats_macro::receive_stats(latency=Bucket500To2500)]
     async fn execute(&self, query: Q) -> PipelineResult<Q, C> {
         let hydrated_query = self.hydrate_query(query).await;
         let hydrated_query = self.hydrate_dependent_query(hydrated_query).await;
@@ -117,8 +113,6 @@ where
         non_selected_candidates.extend(truncated_candidates);
 
         self.finalize(&hydrated_query, &mut final_candidates);
-
-        self.stat_result_size(&final_candidates);
 
         let arc_hydrated_query = Arc::new(hydrated_query);
         let input = Arc::new(SideEffectInput {
@@ -453,7 +447,7 @@ where
         }
     }
 
-    // -------------------------- Logging and Stats --------------------------
+    // -------------------------- Logging --------------------------
 
     fn log_stage(&self, start: Instant) {
         info!("latency_ms={}", start.elapsed().as_millis());
@@ -473,21 +467,5 @@ where
             "kept {}, removed {} removed_per_filter [{}]",
             kept, removed, removed_summary,
         );
-    }
-
-    fn stat_result_size(&self, final_candidates: &[C]) {
-        if let Some(receiver) = global_stats_receiver() {
-            let response_size = final_candidates.len();
-            let metric_name = format!("{}.execute", self.name());
-            receiver.observe(
-                metric_name.as_str(),
-                &FINAL_RESULT_SIZE_SCOPE,
-                response_size as f64,
-                HistogramBuckets::Bucket0To50,
-            );
-            if response_size == 0 {
-                receiver.incr(metric_name.as_str(), &FINAL_RESULT_EMPTY_SCOPE, 1u64);
-            }
-        }
     }
 }

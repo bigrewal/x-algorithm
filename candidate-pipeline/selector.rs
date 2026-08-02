@@ -28,7 +28,6 @@ where
         true
     }
 
-    #[xai_stats_macro::receive_stats(latency=Bucket0To50, size=Bucket0To50)]
     #[tracing::instrument(skip_all, name = "selector", fields(
         name = self.name(),
         input_count = candidates.len(),

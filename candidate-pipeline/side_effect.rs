@@ -1,8 +1,8 @@
 use crate::candidate_pipeline::{PipelineCandidate, PipelineQuery};
 use crate::util;
+use async_trait::async_trait;
 use std::any::type_name_of_val;
 use std::sync::Arc;
-use tonic::async_trait;
 
 // A side-effect is an action run that doesn't affect the pipeline result from being returned
 
@@ -24,7 +24,6 @@ where
         true
     }
 
-    #[xai_stats_macro::receive_stats]
     async fn run(&self, input: Arc<SideEffectInput<Q, C>>) -> Result<(), String> {
         self.side_effect(input).await
     }

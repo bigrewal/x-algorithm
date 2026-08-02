@@ -1,5 +1,5 @@
+use async_trait::async_trait;
 use std::any::{Any, type_name_of_val};
-use tonic::async_trait;
 
 use crate::candidate_pipeline::PipelineQuery;
 use crate::util;
@@ -15,7 +15,6 @@ where
         true
     }
 
-    #[xai_stats_macro::receive_stats]
     #[tracing::instrument(skip_all, name = "query_hydrator", fields(name = self.name()))]
     async fn run(&self, query: &Q) -> Result<Q, String> {
         match self.hydrate(query).await {
