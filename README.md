@@ -344,3 +344,8 @@ The `candidate-pipeline` crate provides a flexible framework for building recomm
 ## License
 
 This project is licensed under the Apache License 2.0. See [LICENSE](LICENSE) for details.
+## Run locally
+
+### Run Grox locally
+
+1. `python -m grox.main`

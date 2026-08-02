@@ -1,11 +1,8 @@
 import logging
 from abc import abstractmethod
 from typing import override
-from datetime import datetime, timezone
-
-from grox.config.config import grox_config, TaskGeneratorType
 from grox.tasks.task import Task, TaskStopExecution
-from monitor.metrics import Metrics
+from grox.monitor.metrics import Metrics
 from grox.schedules.types import TaskContext
 from grox.data_loaders.data_types import Post, User
 
@@ -53,7 +50,7 @@ class TaskFilterWithPost(TaskFilter):
 
 
 class TaskSpamFilter(TaskFilterWithPost):
-    FOLLOWER_COUNT_THRESHOLD_FOR_SPAM_DETECTION = ""
+    FOLLOWER_COUNT_THRESHOLD_FOR_SPAM_DETECTION = 1000
 
     @override
     @classmethod
@@ -135,7 +132,7 @@ class TaskSpamFilter(TaskFilterWithPost):
 
 
 class TaskReplyRankingFilter(TaskFilterWithPost):
-    FOLLOWER_COUNT_THRESHOLD_FOR_REPLY_RANKING = ""
+    FOLLOWER_COUNT_THRESHOLD_FOR_REPLY_RANKING = 1000
 
     @override
     @classmethod
@@ -279,11 +276,7 @@ class TaskSafetyPtosFilter(TaskFilterWithPost):
     @override
     @classmethod
     async def _eligible_with_post(cls, post: Post, ctx: TaskContext) -> bool:
-        is_deluxe = ctx.payload.task_type == TaskGeneratorType.SAFETY_PTOS_DELUXE
-        filter_name = (
-            "safety_ptos_deluxe_detection" if is_deluxe else "safety_ptos_detection"
-        )
-
+        filter_name = "safety_ptos_detection"
         Metrics.counter(f"task.{filter_name}.request.count").add(1)
         if not post.user:
             Metrics.counter("task.filter.skipped.count").add(

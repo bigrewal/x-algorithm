@@ -21,8 +21,6 @@ def new_context() -> ScheduleContext:
     return manager.dict(
         task_queue=manager.Queue(),
         resp_queue=manager.Queue(),
-        live_task_queue=manager.Queue(),
-        live_resp_queue=manager.Queue(),
         shutdown_event=manager.Event(),
         queue_connection_shutdown_event=manager.Event(),
     )
@@ -30,7 +28,7 @@ def new_context() -> ScheduleContext:
 
 def prevent_default() -> None:
     signal.signal(signal.SIGINT, signal.SIG_IGN)
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
 
 
 def shutdown_context(context: ScheduleContext) -> None:
@@ -42,6 +40,8 @@ def queue_connection_shutdown_context(context: ScheduleContext) -> None:
 
 
 def cleanup() -> None:
+    global _manager
     if _manager is not None:
         logger.warning("Shutting down context manager")
         _manager.shutdown()
+        _manager = None

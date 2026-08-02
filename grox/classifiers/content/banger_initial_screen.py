@@ -3,8 +3,6 @@ import uuid
 import logging
 
 
-from grox.data_loaders.media_loader import MediaLoader
-from grox.data_loaders.strato_loader import TweetStratoLoader
 from grox.lm.post import PostRenderer
 from grox.lm.user import UserRenderer
 from grox.lm.convo import Role, Message, Conversation
@@ -20,9 +18,9 @@ from grox.data_loaders.data_types import (
     ContentCategoryScore,
 )
 from grox.classifiers.content.classifier import ContentClassifier
-from monitor.metrics import Metrics
+from grox.monitor.metrics import Metrics
+from grox.lib.json_output import parse_json_object
 from pydantic import BaseModel
-from strato_http.queries.grok_topics import StratoGrokTopics
 
 logger = logging.getLogger(__name__)
 
@@ -101,15 +99,17 @@ class BangerInitialScreenClassifier(ContentClassifier):
 
     async def _parse(self, post: Post, output: str) -> list[ContentCategoryResult]:
         match = self.result_pattern.search(output)
-        if match:
-            reasoning = match.group(1).strip()
-            logger.info(
-                f"Banger initial screen result reasoning for post {post.id}: {reasoning}"
-            )
-            result = BangerInitialScreenResult.model_validate_json(
-                match.group(2).strip()
+        reasoning = match.group(1).strip() if match else ""
+        try:
+            result = BangerInitialScreenResult.model_validate(
+                parse_json_object(output)
             )
             score = result.quality_score
+            if 1.0 < score <= 10.0:
+                logger.info("Normalizing legacy 10-point banger score %s", score)
+                score /= 10.0
+            if not 0.0 <= score <= 1.0:
+                raise ValueError(f"Banger score is outside 0.0-1.0: {score}")
             Metrics.histogram(
                 "banger_initial_screen_score",
                 explicit_bucket_boundaries_advisory=[
@@ -156,5 +156,5 @@ class BangerInitialScreenClassifier(ContentClassifier):
                 )
                 for cat in self.categories
             ]
-        else:
-            raise ValueError(f"Invalid output: {output}")
+        except Exception as error:
+            raise ValueError(f"Invalid banger output: {output}") from error

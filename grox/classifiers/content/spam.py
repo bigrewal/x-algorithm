@@ -16,8 +16,6 @@ from grox.data_loaders.data_types import (
     SpamSampleResult,
 )
 from grox.classifiers.content.classifier import ContentClassifier
-from grox.data_loaders.strato_loader import TweetStratoLoader
-from grox.data_loaders.media_loader import MediaLoader
 
 logger = logging.getLogger(__name__)
 

@@ -5,7 +5,6 @@ import re
 
 
 import json_repair
-from grox.data_loaders.media_loader import MediaLoader
 from grox.lm.convo import Role, Message, Conversation
 from grox.lm.thread import ThreadRenderer
 from grox.config.config import ModelName, grox_config
@@ -16,9 +15,8 @@ from grox.data_loaders.data_types import (
     Post,
     ReplyScoreResult,
 )
-from monitor.metrics import Metrics
+from grox.monitor.metrics import Metrics
 from pydantic import ValidationError
-from grox.data_loaders.strato_loader import TweetStratoLoader
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +51,7 @@ class ReplyScorer:
     async def _to_convo(self, post: Post, non_reasoning: bool = False) -> Conversation:
         convo = Conversation(conversation_id=uuid.uuid4().hex)
         system_prompt = ReplyScoringSystem().render(
-            params={"large_account_follower_threshold": ""}
+            params={"large_account_follower_threshold": 1000}
         )
         if non_reasoning:
             system_prompt = "" + system_prompt
@@ -154,5 +152,11 @@ class ReplyScorer:
                 1, attributes={"filter": "reply_ranking", "reason": "invalid_format"}
             )
             raise ValueError(f"Invalid output: {output}")
+
+        if 3.0 < score <= 10.0:
+            logger.info("Normalizing legacy 10-point reply score %s", score)
+            score = score * 3.0 / 10.0
+        if not 0.0 <= score <= 3.0:
+            raise ValueError(f"Reply score is outside 0.0-3.0: {score}")
 
         return [ReplyScoreResult(score=score, reason=reason)]

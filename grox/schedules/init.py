@@ -7,8 +7,8 @@ import setproctitle
 
 from grox.config.config import grox_config
 from grox.schedules.context import prevent_default
-from monitor.logging import Logging
-from monitor.metrics import Metrics
+from grox.monitor.logging import Logging
+from grox.monitor.metrics import Metrics
 
 logger = logging.getLogger(__name__)
 

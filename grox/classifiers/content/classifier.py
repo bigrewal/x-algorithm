@@ -10,7 +10,7 @@ from grox.data_loaders.data_types import (
     Post,
 )
 from grox.lm.convo import Conversation
-from monitor.metrics import Metrics
+from grox.monitor.metrics import Metrics
 from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)

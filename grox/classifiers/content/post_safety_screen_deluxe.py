@@ -4,8 +4,6 @@ import logging
 import asyncio
 
 
-from grox.data_loaders.media_loader import MediaLoader
-from grox.data_loaders.strato_loader import TweetStratoLoader
 from grox.lm.post import PostRenderer
 from grox.lm.user import UserRenderer
 from grox.lm.convo import Role, Message, Conversation
@@ -21,6 +19,7 @@ from grox.data_loaders.data_types import (
 )
 from grox.classifiers.content.classifier import ContentClassifier
 from pydantic import BaseModel
+from grox.lib.json_output import parse_json_object
 
 logger = logging.getLogger(__name__)
 
@@ -70,23 +69,12 @@ class PostSafetyDeluxeClassifier(ContentClassifier):
         )
 
     async def _parse(self, post: Post, output: str) -> list[ContentCategoryResult]:
-        match = self.result_pattern.search(output)
-        if match:
-            reasoning = match.group(1).strip()
-            logger.info(
-                f"Post Safety Screen reasoning for post {post.id} : {reasoning}"
+        result = PostSafetyScreenResult.model_validate(parse_json_object(output))
+        return [
+            ContentCategoryResult(
+                category=ContentCategoryType.POST_SAFETY_SCREEN,
+                positive=any(result.tweet_bool_metadata.model_dump().values()),
+                score=0.0,
+                tweet_bool_metadata=result.tweet_bool_metadata,
             )
-            result = PostSafetyScreenResult.model_validate_json(match.group(2).strip())
-            logger.info(
-                f"Post Safety Screen result for post {post.id} : {result}"
-            )
-            return [
-                ContentCategoryResult(
-                    category=ContentCategoryType.POST_SAFETY_SCREEN,
-                    positive=False,
-                    score=0.0,
-                    tweet_bool_metadata=result.tweet_bool_metadata,
-                )
-            ]
-        else:
-            raise ValueError(f"Invalid output: {output}")
+        ]

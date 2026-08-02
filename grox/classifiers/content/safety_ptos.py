@@ -5,8 +5,6 @@ import uuid
 from typing import List
 
 
-from grox.data_loaders.media_loader import MediaLoader
-from grox.data_loaders.strato_loader import TweetStratoLoader
 from grox.lm.convo import Role, Message, Conversation
 from grox.lm.post import PostRenderer
 from grox.lm.user import UserRenderer
@@ -34,6 +32,7 @@ from grox.data_loaders.data_types import (
     SafetyPolicyCategory,
 )
 from grox.classifiers.content.classifier import ContentClassifier
+from grox.lib.json_output import parse_json_object
 
 logger = logging.getLogger(__name__)
 
@@ -105,14 +104,12 @@ class SafetyPtosCategoryClassifier(ContentClassifier):
             f"safety ptos category classifier ({mode}) result for {post.id}: {result}"
         )
 
-        match = self.result_pattern.search(result)
-        if match:
-            json_str = match.group(2).strip()
-            return SafetyPostAnnotations.model_validate_json(json_str)
-        else:
+        try:
+            return SafetyPostAnnotations.model_validate(parse_json_object(result))
+        except Exception as error:
             raise ValueError(
                 f"Invalid output for safety ptos category classifier ({mode}): {result}"
-            )
+            ) from error
 
     async def _to_convo(self, post: Post) -> Conversation:
         return self.build_convo(post)
@@ -238,10 +235,7 @@ class SafetyPtosPolicyClassifier(ContentClassifier):
 
         convo = await self._to_convo(post, violation)
 
-        if (
-            and self.deluxe
-            and violation.category in self.DELUXE_4_2_CATEGORIES
-        ):
+        if self.deluxe and violation.category in self.DELUXE_4_2_CATEGORIES:
             mode = "deluxe-4.2"
             result = await self._sample_4_2(convo, post)
         else:
@@ -252,14 +246,12 @@ class SafetyPtosPolicyClassifier(ContentClassifier):
             f"safety ptos policy classifier ({mode}) result for post {post.id}, violation {violation.category}: {result}"
         )
 
-        match = self.result_pattern.search(result)
-        if match:
-            json_str = match.group(2).strip()
-            return SafetyPolicy.model_validate_json(json_str)
-        else:
+        try:
+            return SafetyPolicy.model_validate(parse_json_object(result))
+        except Exception as error:
             raise ValueError(
                 f"Invalid output for safety ptos policy ({mode}): {result}"
-            )
+            ) from error
 
     async def _to_convo(
         self, post: Post, violation: SafetyPtosViolatedPolicy

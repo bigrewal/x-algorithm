@@ -1,7 +1,7 @@
 import logging
 
 from grox.tasks.task import Task, TaskWithPost, TaskResultCategory
-from monitor.metrics import Metrics
+from grox.monitor.metrics import Metrics
 from grox.schedules.types import TaskContext
 from grox.data_loaders.data_types import Post
 from grox.classifiers.content.post_safety_screen_deluxe import (

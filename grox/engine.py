@@ -1,4 +1,3 @@
-import os
 import time
 import asyncio
 import logging
@@ -8,16 +7,14 @@ from queue import Empty, Queue
 from threading import Event
 from multiprocessing import Process
 
-from monitor.logging import Logging
-from monitor.metrics import Metrics
+from grox.monitor.logging import Logging
+from grox.monitor.metrics import Metrics
 
 from grox.config.config import grox_config
 from grox.schedules.init import init_proc
 from grox.schedules.types import TaskResult, TaskPayload
 from grox.plans.plan_master import PlanMaster
 from grox.schedules.context import ScheduleContext
-from grox.data_loaders.media_processor import MediaProcessor
-from grox.data_loaders.asr_processor import ASRProcessor
 
 logger = logging.getLogger(__name__)
 
@@ -45,8 +42,6 @@ class Engine:
 
     async def _init_run(self):
         await init_proc("engine")
-        MediaProcessor.start()
-        ASRProcessor.start()
 
     async def _process_task(self, task: TaskPayload) -> TaskResult:
         logger.debug(f"engine started processing task")
@@ -78,8 +73,8 @@ class Engine:
                         task=task,
                         success=False,
                         error=str(e),
-                        task_finished_at=start,
-                        task_started_at=time.perf_counter(),
+                        task_started_at=start,
+                        task_finished_at=time.perf_counter(),
                     )
                 )
                 Metrics.counter("engine.task.failed.count").add(1)
@@ -104,17 +99,24 @@ class Engine:
     async def _run(self, started_event: Event):
         await self._init_run()
         started_event.set()
-        while not self._is_shutdown() or not self._task_queue.empty():
-            task = await self._poll_task()
-            if task is None:
-                await asyncio.sleep(0.1)
-                continue
-            asyncio.create_task(self._run_task(task))
-        logger.warning("engine stopped")
+        pending: set[asyncio.Task] = set()
+        try:
+            while not self._is_shutdown() or not self._task_queue.empty():
+                task = await self._poll_task()
+                if task is None:
+                    await asyncio.sleep(0.1)
+                    continue
+                running_task = asyncio.create_task(self._run_task(task))
+                pending.add(running_task)
+                running_task.add_done_callback(pending.discard)
+            if pending:
+                logger.info("Engine draining %s in-flight tasks", len(pending))
+                await asyncio.gather(*pending, return_exceptions=True)
+        finally:
+            logger.warning("engine stopped")
 
     def run(self, started_event: Event):
         asyncio.run(self._run(started_event))
-        os._exit(0)
 
     async def start(self):
         logger.info("Starting Grox engine...")
@@ -123,15 +125,30 @@ class Engine:
             target=self.run, args=(started_event,), name="grox-engine"
         )
         self._process.start()
-        started_event.wait()
+        started = started_event.wait(self.config.graceful_shutdown_timeout)
+        if not started:
+            exitcode = self._process.exitcode
+            if self._process.is_alive():
+                self._process.terminate()
+                self._process.join(1)
+            raise RuntimeError(
+                f"Grox engine failed to start within {self.config.graceful_shutdown_timeout}s"
+                + (f" (exitcode={exitcode})" if exitcode is not None else "")
+            )
         logger.info("Grox engine started")
 
     async def stop(self):
         logger.warning("Stopping Grox engine...")
         if self._process and self._process.is_alive():
             self._process.join(self.config.graceful_shutdown_timeout)
+            if self._process.is_alive():
+                logger.warning("Engine did not stop gracefully, terminating")
+                self._process.terminate()
+                self._process.join(1)
+            if self._process.is_alive():
+                logger.warning("Engine did not terminate, killing")
+                self._process.kill()
+                self._process.join(1)
         else:
             logger.warning("Engine process is not alive, skipping join")
-        await MediaProcessor.stop()
-        await ASRProcessor.stop()
         logger.warning("Engine stopped")

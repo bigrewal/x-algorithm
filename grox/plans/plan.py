@@ -7,7 +7,7 @@ from functools import cache
 
 from grox.lib.utils import camel_to_snake
 from grox.tasks.task import Task, TaskResultCategory
-from monitor.metrics import Metrics
+from grox.monitor.metrics import Metrics
 from grox.schedules.types import TaskResult, TaskContext, TaskPayload, TaskEligibility
 
 logger = logging.getLogger(__name__)
@@ -66,9 +66,15 @@ class Plan(ABC):
         return TaskResult(
             task=task,
             content_categories=[c.model_copy() for c in ctx.content_categories],
+            reply_ranking_results=[
+                result.model_copy() for result in ctx.reply_ranking_results
+            ],
+            safety_annotations=ctx.safety_annotations.model_copy(deep=True)
+            if ctx.safety_annotations
+            else None,
             task_started_at=ctx.start_time,
             task_finished_at=time.perf_counter(),
-            multimodal_post_embedding=ctx.multimodal_post_embedding,
+            text_embedding=ctx.text_embedding,
             reason=ctx.reason,
             success=len(ctx.errors) == 0,
             error="\n".join([str(e) for e in ctx.errors]),
