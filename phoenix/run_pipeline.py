@@ -24,6 +24,7 @@ Usage:
         --artifacts_dir ./artifacts \
         --sequence_file ./artifacts/example_sequence.json \
         --corpus_file ./artifacts/sports_corpus.npz \
+        --output_file ./results/phoenix_results.json \
         --top_k_retrieval 200 \
         --top_k_display 30
 
@@ -45,6 +46,8 @@ import argparse
 import json
 import logging
 import os
+from datetime import UTC, datetime
+from pathlib import Path
 
 import haiku as hk
 import jax
@@ -71,6 +74,7 @@ IDX_QUOTE = 5  # SERVER_TWEET_QUOTE
 IDX_RT = 6  # SERVER_TWEET_RETWEET
 IDX_DWELL = 11  # CLIENT_TWEET_RECAP_DWELLED
 IDX_VQV = 13  # CLIENT_TWEET_VIDEO_QUALITY_VIEW
+DEFAULT_OUTPUT_FILE = Path(__file__).resolve().parent / "results" / "phoenix_results.json"
 
 
 def _hash_ids(ids, scales, biases, modulus, num_buckets):
@@ -83,11 +87,160 @@ def _hash_ids(ids, scales, biases, modulus, num_buckets):
     biases = np.array(biases, dtype=np.int64)
     n, m = len(ids), len(scales)
     out = np.empty((n, m), dtype=np.int32)
-    for i in range(n):
-        for j in range(m):
-            raw = (ids[i] * scales[j] + biases[j]) % np.int64(modulus)
-            out[i, j] = 0 if ids[i] == 0 else int((int(raw) % (num_buckets - 1)) + 1)
+    with np.errstate(over="ignore"):
+        for i in range(n):
+            for j in range(m):
+                raw = (ids[i] * scales[j] + biases[j]) % np.int64(modulus)
+                out[i, j] = (
+                    0 if ids[i] == 0 else int((int(raw) % (num_buckets - 1)) + 1)
+                )
     return out
+
+
+def positive_int(value):
+    parsed = int(value)
+    if parsed <= 0:
+        raise argparse.ArgumentTypeError("value must be greater than zero")
+    return parsed
+
+
+def load_user_sequence(sequence_file, num_actions):
+    """Load and validate a local Phoenix user-history JSON document."""
+    path = Path(sequence_file).expanduser().resolve()
+    try:
+        with path.open(encoding="utf-8") as input_file:
+            sequence = json.load(input_file)
+    except FileNotFoundError as exc:
+        raise ValueError(f"Phoenix sequence file not found: {path}") from exc
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            f"Invalid JSON in Phoenix sequence file {path}:{exc.lineno}:{exc.colno}: {exc.msg}"
+        ) from exc
+
+    if not isinstance(sequence, dict):
+        raise ValueError(f"Phoenix sequence must be a JSON object: {path}")
+    user_id = sequence.get("user_id")
+    if isinstance(user_id, bool) or not isinstance(user_id, int):
+        raise ValueError(f"Phoenix sequence user_id must be an integer: {path}")
+    history = sequence.get("history")
+    if not isinstance(history, list):
+        raise ValueError(f"Phoenix sequence history must be an array: {path}")
+
+    normalized_history = []
+    for item_number, item in enumerate(history, start=1):
+        location = f"{path} history item {item_number}"
+        if not isinstance(item, dict):
+            raise ValueError(f"{location} must be an object")
+        normalized_item = dict(item)
+        for field in ("post_id", "author_id"):
+            value = item.get(field)
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError(f"{location} {field} must be an integer")
+        actions = item.get("actions", {})
+        if not isinstance(actions, dict):
+            raise ValueError(f"{location} actions must be an object")
+
+        normalized_actions = {}
+        for raw_index, raw_value in actions.items():
+            try:
+                action_index = int(raw_index)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"{location} has invalid action index {raw_index!r}"
+                ) from exc
+            if not 0 <= action_index < num_actions:
+                raise ValueError(
+                    f"{location} action index {action_index} is outside "
+                    f"the supported range 0-{num_actions - 1}"
+                )
+            if isinstance(raw_value, bool):
+                raise ValueError(f"{location} action {action_index} must be numeric")
+            try:
+                action_value = float(raw_value)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"{location} action {action_index} must be numeric"
+                ) from exc
+            if not np.isfinite(action_value):
+                raise ValueError(f"{location} action {action_index} must be finite")
+            normalized_actions[str(action_index)] = action_value
+
+        normalized_item["actions"] = normalized_actions
+        normalized_history.append(normalized_item)
+
+    return {"user_id": user_id, "history": normalized_history}
+
+
+def build_pipeline_result(
+    *,
+    user_id,
+    history_count,
+    corpus_size,
+    embedding_dimensions,
+    ret_post_ids,
+    ret_author_ids,
+    ret_scores,
+    ret_topics,
+    probabilities,
+    weighted_scores,
+    ranked_indices,
+):
+    """Build a JSON-serializable result containing every ranked candidate."""
+    candidates = []
+    for rank, raw_index in enumerate(ranked_indices, start=1):
+        index = int(raw_index)
+        topic_text = str(ret_topics[index])
+        post_id = int(ret_post_ids[index])
+        candidates.append(
+            {
+                "rank": rank,
+                "retrieval_rank": index + 1,
+                "post_id": post_id,
+                "author_id": int(ret_author_ids[index]),
+                "topics": [
+                    topic.strip()
+                    for topic in topic_text.split(",")
+                    if topic.strip()
+                ],
+                "post_url": f"https://x.com/a/status/{post_id}",
+                "weighted_score": float(weighted_scores[index]),
+                "retrieval_score": float(ret_scores[index]),
+                "engagement_probabilities": {
+                    "favorite": float(probabilities[index, IDX_FAV]),
+                    "reply": float(probabilities[index, IDX_REPLY]),
+                    "quote": float(probabilities[index, IDX_QUOTE]),
+                    "repost": float(probabilities[index, IDX_RT]),
+                    "dwell": float(probabilities[index, IDX_DWELL]),
+                    "video_quality_view": float(probabilities[index, IDX_VQV]),
+                },
+            }
+        )
+
+    return {
+        "generated_at": datetime.now(UTC).isoformat(),
+        "user_id": int(user_id),
+        "history_items": int(history_count),
+        "corpus_size": int(corpus_size),
+        "embedding_dimensions": int(embedding_dimensions),
+        "retrieved_count": len(candidates),
+        "score_weights": {
+            "favorite": 1.0,
+            "reply": 0.5,
+            "repost": 0.3,
+            "dwell": 0.2,
+        },
+        "ranked_candidates": candidates,
+    }
+
+
+def write_pipeline_result(output_file, result):
+    """Write one Phoenix pipeline result as a formatted JSON document."""
+    path = Path(output_file).expanduser().resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as result_file:
+        json.dump(result, result_file, ensure_ascii=False, indent=2)
+        result_file.write("\n")
+    return path
 
 
 def build_hash_functions(config):
@@ -175,8 +328,13 @@ def main():
         default=None,
         help="Path to corpus NPZ. Default: artifacts_dir/sports_corpus.npz",
     )
-    parser.add_argument("--top_k_retrieval", type=int, default=200)
-    parser.add_argument("--top_k_display", type=int, default=30)
+    parser.add_argument(
+        "--output_file",
+        default=str(DEFAULT_OUTPUT_FILE),
+        help="Ranked-result JSON path. Default: phoenix/results/phoenix_results.json",
+    )
+    parser.add_argument("--top_k_retrieval", type=positive_int, default=200)
+    parser.add_argument("--top_k_display", type=positive_int, default=30)
     args = parser.parse_args()
 
     artifacts = args.artifacts_dir
@@ -216,8 +374,7 @@ def main():
     log.info("  %d posts, repr shape %s", len(corpus_post_ids), corpus_repr.shape)
 
     log.info("Loading user sequence from %s", seq_file)
-    with open(seq_file) as f:
-        seq = json.load(f)
+    seq = load_user_sequence(seq_file, num_actions)
 
     user_id = seq["user_id"]
     history = seq["history"]
@@ -360,6 +517,22 @@ def main():
     )
     ranked = np.argsort(-weighted)
 
+    pipeline_result = build_pipeline_result(
+        user_id=user_id,
+        history_count=len(history),
+        corpus_size=len(corpus_post_ids),
+        embedding_dimensions=emb_size,
+        ret_post_ids=ret_post_ids,
+        ret_author_ids=ret_author_ids,
+        ret_scores=ret_scores,
+        ret_topics=ret_topics,
+        probabilities=all_probs,
+        weighted_scores=weighted,
+        ranked_indices=ranked,
+    )
+    output_path = write_pipeline_result(args.output_file, pipeline_result)
+    log.info("Wrote %d ranked candidates to %s", TOP_K, output_path)
+
     DISPLAY = min(args.top_k_display, TOP_K)
     print("\n" + "=" * 120)
     print(f"PIPELINE RESULTS — User {user_id}")
@@ -372,14 +545,15 @@ def main():
     )
     print("-" * 120)
 
-    for rank, idx in enumerate(ranked[:DISPLAY]):
-        pid = int(ret_post_ids[idx])
+    for candidate in pipeline_result["ranked_candidates"][:DISPLAY]:
+        probabilities = candidate["engagement_probabilities"]
+        topic_text = ",".join(candidate["topics"])
         print(
-            f"{rank+1:<5} {float(weighted[idx]):<8.4f} {float(ret_scores[idx]):<7.4f} "
-            f"{float(all_probs[idx, IDX_FAV]):<7.4f} {float(all_probs[idx, IDX_REPLY]):<7.4f} "
-            f"{float(all_probs[idx, IDX_RT]):<7.4f} {float(all_probs[idx, IDX_DWELL]):<7.4f} "
-            f"{float(all_probs[idx, IDX_VQV]):<7.4f} {ret_topics[idx][:28]:<30} "
-            f"https://x.com/a/status/{pid}"
+            f"{candidate['rank']:<5} {candidate['weighted_score']:<8.4f} "
+            f"{candidate['retrieval_score']:<7.4f} {probabilities['favorite']:<7.4f} "
+            f"{probabilities['reply']:<7.4f} {probabilities['repost']:<7.4f} "
+            f"{probabilities['dwell']:<7.4f} {probabilities['video_quality_view']:<7.4f} "
+            f"{topic_text[:28]:<30} {candidate['post_url']}"
         )
 
     print(

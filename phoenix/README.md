@@ -28,7 +28,7 @@ Phoenix is a recommendation system that predicts user engagement (likes, reposts
 
 - **Smaller model**: This is a mini version of the Phoenix model (128-dim, 4-layer transformer) trained on the same real-time engagement data as the production system. Production uses a larger model with more layers and wider embeddings.
 - **Frozen checkpoint**: Production Phoenix is trained continuously on real-time data. This release is a frozen checkpoint from that continuous training process — a snapshot at a point in time.
-- **Sports corpus**: The included retrieval corpus (`sports_corpus.npz`) contains ~537K sports-related post IDs from a 6-hour window, filtered by the "Sports" topic. This serves as a demo corpus for the retrieval stage.
+- **Sports corpus**: The included retrieval corpus (`sports_corpus.npz`) contains 84,564 sports-related post IDs, filtered by the "Sports" topic. This serves as a demo corpus for the retrieval stage.
 
 ---
 
@@ -228,7 +228,7 @@ oss-phoenix-artifacts/
     model_params.npz          # Ranking transformer + action head weights (3 MB)
     embedding_tables.npz      # User/item/author hash embeddings, 1M each (1.4 GB)
     config.json               # Model config + hash function parameters
-  sports_corpus.npz           # 537K sports posts with pre-computed candidate representations
+  sports_corpus.npz           # 84,564 sports posts with pre-computed candidate representations
   example_sequence.json       # Example user action history (3 posts: NFL, NBA, NHL)
 ```
 
@@ -241,15 +241,37 @@ uv run run_pipeline.py --artifacts_dir artifacts/oss-phoenix-artifacts
 This will:
 1. Load the retrieval and ranking models from the exported checkpoints
 2. Load the example user history (3 sports posts the user liked and dwelled on)
-3. **Retrieve** the top-200 most relevant posts from the 537K sports corpus using dot-product similarity
+3. **Retrieve** the top-200 most relevant posts from the 84,564-post sports corpus using dot-product similarity
 4. **Rank** the retrieved posts by predicted engagement (favorite, reply, repost, dwell, video view)
-5. Print the final ranked list with per-action engagement probabilities
+5. Print the final ranked list and write every ranked candidate to `results/phoenix_results.json`
 
 #### 3. Customize
 
-- **Change the user history**: Edit `example_sequence.json` to add your own post interactions. Each history item needs a `post_id`, `author_id`, and `actions` (action index to value mapping). Action indices follow the proto `ActionName` enum: `1` = favorite, `4` = reply, `5` = quote, `6` = repost, `11` = dwell, `13` = video quality view.
+- **Change the user history**: Pass `--sequence_file path/to/sequence.json`. Each history item needs a `post_id`, `author_id`, and `actions` (action index to numeric value mapping). Action indices follow the proto `ActionName` enum: `1` = favorite, `4` = reply, `5` = quote, `6` = repost, `11` = dwell, `13` = video quality view. Invalid IDs, action indices, and values are rejected with a contextual error.
 - **Adjust retrieval depth**: Use `--top_k_retrieval 500` to retrieve more candidates before ranking.
-- **Display more results**: Use `--top_k_display 50` to show more ranked results.
+- **Display more results**: Use `--top_k_display 50` to show more rows in the terminal. This does not limit the JSON output.
+- **Change the output path**: Use `--output_file path/to/results.json`. The parent directory is created automatically and the file is replaced on each run.
+
+Example local sequence:
+
+```json
+{
+  "user_id": 12345,
+  "history": [
+    {
+      "post_id": 2055082803453378718,
+      "author_id": 19426551,
+      "actions": {"1": 1.0, "11": 1.0},
+      "label": "optional local note"
+    }
+  ]
+}
+```
+
+The result JSON includes run metadata, score weights, and all retrieved
+candidates in final rank order. Each candidate contains its retrieval rank,
+post and author IDs, topics, URL, retrieval and weighted scores, and predicted
+engagement probabilities.
 
 ### Model Architecture (Mini Config)
 
@@ -269,5 +291,5 @@ This will:
 ### Running Tests
 
 ```shell
-uv run pytest test_recsys_model.py test_recsys_retrieval_model.py
+uv run pytest
 ```
