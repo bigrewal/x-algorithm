@@ -1,1 +1,15 @@
 __pycache__/
+.env
+.env.*
+!.env.example
+grox/results/
+phoenix/results/
+phoenix/artifacts/oss-phoenix-artifacts/
+phoenix/artifacts/oss-phoenix-artifacts.zip
+candidate-pipeline/target/
+home-mixer/target/
+home-mixer/results/
+home-mixer/home-mixer/
+
+# Added by cargo
+/target
