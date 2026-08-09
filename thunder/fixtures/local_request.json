@@ -1,0 +1,17 @@
+{
+  "request_user_id": 999,
+  "following_user_ids": [100, 200],
+  "excluded_post_ids": [],
+  "posts": [
+    {
+      "post_id": 1001,
+      "author_id": 100,
+      "age_seconds": 5
+    },
+    {
+      "post_id": 1002,
+      "author_id": 200,
+      "age_seconds": 10
+    }
+  ]
+}

@@ -1,11 +1,3 @@
-use anyhow::Result;
-use dashmap::DashMap;
-use log::info;
-use std::collections::{HashSet, VecDeque};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
-use xai_thunder_proto::{LightPost, TweetDeleteEvent};
-
 use crate::config::{
     DELETE_EVENT_KEY, MAX_ORIGINAL_POSTS_PER_AUTHOR, MAX_REPLY_POSTS_PER_AUTHOR,
     MAX_TINY_POSTS_PER_USER_SCAN, MAX_VIDEO_POSTS_PER_AUTHOR,
@@ -15,6 +7,13 @@ use crate::metrics::{
     POST_STORE_POSTS_RETURNED, POST_STORE_POSTS_RETURNED_RATIO, POST_STORE_REQUEST_TIMEOUTS,
     POST_STORE_REQUESTS, POST_STORE_TOTAL_POSTS, POST_STORE_USER_COUNT,
 };
+use crate::models::{LightPost, TweetDeleteEvent};
+use anyhow::Result;
+use dashmap::DashMap;
+use log::info;
+use std::collections::{HashSet, VecDeque};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Minimal post reference stored in user timelines (only ID and timestamp)
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -522,5 +521,205 @@ impl Default for PostStore {
     fn default() -> Self {
         // Default to 2 days retention, no timeout
         Self::new(2 * 24 * 60 * 60, 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn now() -> i64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+    }
+
+    fn original_post(post_id: i64, author_id: i64, created_at: i64) -> LightPost {
+        LightPost {
+            post_id,
+            author_id,
+            created_at,
+            in_reply_to_post_id: None,
+            in_reply_to_user_id: None,
+            is_retweet: false,
+            is_reply: false,
+            source_post_id: None,
+            source_user_id: None,
+            has_video: false,
+            conversation_id: None,
+        }
+    }
+
+    fn posts_for(store: &PostStore, author_ids: &[i64]) -> Vec<LightPost> {
+        store.get_all_posts_by_users(author_ids, &HashSet::new(), Instant::now(), 999)
+    }
+
+    #[test]
+    fn test_tiny_post_creation() {
+        let post_id = 12345;
+        let created_at = 1620000000;
+        let tiny_post = TinyPost::new(post_id, created_at);
+
+        assert_eq!(tiny_post.post_id, post_id);
+        assert_eq!(tiny_post.created_at, created_at);
+    }
+
+    #[test]
+    fn test_post_store_creation_with_60_sec_retention_and_no_timeout() {
+        let retention_seconds = 60;
+        let request_timeout_ms = 0;
+        let post_store: PostStore = PostStore::new(retention_seconds, request_timeout_ms);
+
+        assert_eq!(post_store.retention_seconds, retention_seconds);
+        assert_eq!(
+            post_store.request_timeout,
+            Duration::from_millis(request_timeout_ms)
+        );
+    }
+
+    #[test]
+    fn test_insert_posts() {
+        let post_store = PostStore::new(60, 0);
+        let now = now();
+        let posts = vec![
+            original_post(1, 100, now - 2),
+            original_post(2, 100, now - 1),
+        ];
+
+        post_store.insert_posts(posts);
+
+        let retrieved_posts = posts_for(&post_store, &[100]);
+
+        assert_eq!(retrieved_posts.len(), 2);
+        assert_eq!(retrieved_posts[0].post_id, 2);
+        assert_eq!(retrieved_posts[1].post_id, 1);
+    }
+
+    #[test]
+    fn test_delete_removes_and_prevents_reinsertion() {
+        let post_store = PostStore::new(60, 0);
+        let now = now();
+        let post = original_post(1, 100, now - 1);
+
+        post_store.insert_posts(vec![post]);
+        assert_eq!(posts_for(&post_store, &[100]).len(), 1);
+
+        post_store.mark_as_deleted(vec![TweetDeleteEvent {
+            post_id: 1,
+            deleted_at: now,
+        }]);
+        assert!(posts_for(&post_store, &[100]).is_empty());
+
+        post_store.insert_posts(vec![post]);
+        assert!(posts_for(&post_store, &[100]).is_empty());
+    }
+
+    #[test]
+    fn test_duplicate_posts_are_not_added_to_the_timeline_twice() {
+        let post_store = PostStore::new(60, 0);
+        let post = original_post(1, 100, now() - 1);
+
+        post_store.insert_posts(vec![post, post]);
+        post_store.insert_posts(vec![post]);
+
+        let retrieved_posts = posts_for(&post_store, &[100]);
+        assert_eq!(retrieved_posts.len(), 1);
+        assert_eq!(retrieved_posts[0].post_id, 1);
+    }
+
+    #[test]
+    fn test_rejects_expired_and_future_posts() {
+        let post_store = PostStore::new(60, 0);
+        let now = now();
+
+        post_store.insert_posts(vec![
+            original_post(1, 100, now - 1),
+            original_post(2, 100, now - 61),
+            original_post(3, 100, now + 60),
+        ]);
+
+        let retrieved_posts = posts_for(&post_store, &[100]);
+        assert_eq!(retrieved_posts.len(), 1);
+        assert_eq!(retrieved_posts[0].post_id, 1);
+    }
+
+    #[test]
+    fn test_excludes_requested_post_ids() {
+        let post_store = PostStore::new(60, 0);
+        let now = now();
+        post_store.insert_posts(vec![
+            original_post(1, 100, now - 3),
+            original_post(2, 100, now - 2),
+            original_post(3, 100, now - 1),
+        ]);
+
+        let excluded = HashSet::from([2]);
+        let retrieved_posts =
+            post_store.get_all_posts_by_users(&[100], &excluded, Instant::now(), 999);
+        let post_ids: Vec<_> = retrieved_posts.iter().map(|post| post.post_id).collect();
+
+        assert_eq!(post_ids, vec![3, 1]);
+    }
+
+    #[test]
+    fn test_returns_a_reply_to_an_original_post() {
+        let post_store = PostStore::new(60, 0);
+        let now = now();
+        let original = original_post(1, 200, now - 2);
+        let mut reply = original_post(2, 100, now - 1);
+        reply.is_reply = true;
+        reply.in_reply_to_post_id = Some(original.post_id);
+        reply.in_reply_to_user_id = Some(original.author_id);
+        reply.conversation_id = Some(original.post_id);
+
+        post_store.insert_posts(vec![original, reply]);
+
+        let retrieved_posts = posts_for(&post_store, &[100]);
+        assert_eq!(retrieved_posts, vec![reply]);
+    }
+
+    #[test]
+    fn test_video_lookup_excludes_video_replies() {
+        let post_store = PostStore::new(60, 0);
+        let now = now();
+        let mut video = original_post(1, 100, now - 2);
+        video.has_video = true;
+        let mut video_reply = original_post(2, 100, now - 1);
+        video_reply.has_video = true;
+        video_reply.is_reply = true;
+        video_reply.in_reply_to_post_id = Some(video.post_id);
+        video_reply.in_reply_to_user_id = Some(video.author_id);
+
+        post_store.insert_posts(vec![video, video_reply]);
+
+        let videos = post_store.get_videos_by_users(&[100], &HashSet::new(), Instant::now(), 999);
+        assert_eq!(videos, vec![video]);
+    }
+
+    #[tokio::test]
+    async fn test_trim_old_posts_removes_expired_entries() {
+        let post_store = PostStore::new(60, 0);
+        let expired = original_post(1, 100, now() - 120);
+
+        post_store.insert_posts_internal(vec![expired]);
+        assert_eq!(posts_for(&post_store, &[100]), vec![expired]);
+
+        let trimmed = post_store.trim_old_posts().await;
+
+        assert_eq!(trimmed, 1);
+        assert!(posts_for(&post_store, &[100]).is_empty());
+    }
+
+    #[test]
+    fn test_clear_removes_active_posts() {
+        let post_store = PostStore::new(60, 0);
+        post_store.insert_posts(vec![original_post(1, 100, now() - 1)]);
+        assert_eq!(posts_for(&post_store, &[100]).len(), 1);
+
+        post_store.clear();
+
+        assert!(posts_for(&post_store, &[100]).is_empty());
     }
 }

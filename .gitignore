@@ -10,6 +10,8 @@ candidate-pipeline/target/
 home-mixer/target/
 home-mixer/results/
 home-mixer/home-mixer/
+thunder/target/
+thunder/results/
 
 # Added by cargo
 /target
