@@ -87,6 +87,7 @@ pub(super) struct PhoenixCandidate {
     pub(super) post_id: u64,
     pub(super) author_id: u64,
     topics: Vec<String>,
+    sources: Vec<String>,
     post_url: String,
     pub(super) weighted_score: f64,
     #[serde(skip)]
@@ -125,6 +126,19 @@ impl PhoenixCandidate {
         ensure!(
             self.topics.iter().all(|topic| !topic.trim().is_empty()),
             "candidate post {} contains an empty topic",
+            self.post_id
+        );
+        ensure!(
+            !self.sources.is_empty(),
+            "candidate post {} has no sources",
+            self.post_id
+        );
+
+        ensure!(
+            self.sources
+                .iter()
+                .all(|source| matches!(source.as_str(), "phoenix_retrieval" | "thunder")),
+            "candidate post {} contains an unsupported source",
             self.post_id
         );
         ensure!(
@@ -183,6 +197,7 @@ impl LocalFeed {
                 post_id: candidate.post_id,
                 author_id: candidate.author_id,
                 topics: candidate.topics.clone(),
+                sources: candidate.sources.clone(),
                 post_url: candidate.post_url.clone(),
                 final_score: candidate.final_score(),
                 phoenix_weighted_score: candidate.weighted_score,
@@ -209,6 +224,7 @@ struct LocalFeedCandidate {
     post_id: u64,
     author_id: u64,
     topics: Vec<String>,
+    sources: Vec<String>,
     post_url: String,
     final_score: f64,
     phoenix_weighted_score: f64,
@@ -260,6 +276,7 @@ mod tests {
           "post_id": 1001,
           "author_id": 2001,
           "topics": ["Sports", "NBA"],
+          "sources": ["phoenix_retrieval"],
           "post_url": "https://x.com/a/status/1001",
           "weighted_score": 0.42,
           "retrieval_score": 0.91,
@@ -319,5 +336,9 @@ mod tests {
         assert_eq!(json["candidates"][0]["phoenix_rank"], 1);
         assert_eq!(json["candidates"][0]["final_score"], 0.21);
         assert_eq!(json["candidates"][0]["phoenix_weighted_score"], 0.42);
+        assert_eq!(
+            json["candidates"][0]["sources"],
+            serde_json::json!(["phoenix_retrieval"])
+        );
     }
 }

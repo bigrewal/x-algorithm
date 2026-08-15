@@ -344,7 +344,28 @@ The `candidate-pipeline` crate provides a flexible framework for building recomm
 ## License
 
 This project is licensed under the Apache License 2.0. See [LICENSE](LICENSE) for details.
+
 ## Run locally
+
+### Run the complete local feed pipeline
+
+From the repository root:
+
+```bash
+./run_local_pipeline.sh
+```
+
+This runs Thunder in-network retrieval, unions its candidates with Phoenix
+retrieval and ranking, and passes the combined results through Home Mixer. The
+final feed is written to `home-mixer/results/feed.json`.
+
+The main sizes and thresholds can be overridden with environment variables:
+
+```bash
+TOP_K_RETRIEVAL=20 RESULT_SIZE=10 ./run_local_pipeline.sh
+```
+
+Grox remains a separate local content-understanding pipeline.
 
 ### Run Grox locally
 

@@ -1,16 +1,16 @@
 {
   "request_user_id": 999,
-  "following_user_ids": [100, 200],
+  "following_user_ids": [1662487750950486018, 741793872934768640],
   "excluded_post_ids": [],
   "posts": [
     {
-      "post_id": 1001,
-      "author_id": 100,
+      "post_id": 2055371034010726771,
+      "author_id": 1662487750950486018,
       "age_seconds": 5
     },
     {
-      "post_id": 1002,
-      "author_id": 200,
+      "post_id": 2055373931960246693,
+      "author_id": 741793872934768640,
       "age_seconds": 10
     }
   ]

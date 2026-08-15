@@ -21,6 +21,7 @@
         "Sports",
         "NBA"
       ],
+      "sources": ["phoenix_retrieval"],
       "post_url": "https://x.com/a/status/2055335444297011304",
       "weighted_score": 0.8,
       "retrieval_score": 0.9382262825965881,
@@ -41,6 +42,7 @@
       "topics": [
         "Sports"
       ],
+      "sources": ["phoenix_retrieval"],
       "post_url": "https://x.com/a/status/2055363262837821760",
       "weighted_score": 0.7,
       "retrieval_score": 0.9157853722572327,
@@ -62,6 +64,7 @@
         "Sports",
         "NHL"
       ],
+      "sources": ["phoenix_retrieval"],
       "post_url": "https://x.com/a/status/2055381228870594706",
       "weighted_score": 0.5,
       "retrieval_score": 0.9104607701301575,
@@ -82,6 +85,7 @@
       "topics": [
         "Sports"
       ],
+      "sources": ["phoenix_retrieval"],
       "post_url": "https://x.com/a/status/2055366786909122690",
       "weighted_score": 0.1,
       "retrieval_score": 0.933915376663208,

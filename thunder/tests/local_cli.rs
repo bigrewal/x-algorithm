@@ -30,6 +30,6 @@ fn local_cli_writes_in_network_posts() {
         .map(|post| post["post_id"].as_i64().unwrap())
         .collect();
 
-    assert_eq!(post_ids, vec![1001, 1002]);
+    assert_eq!(post_ids, vec![2055371034010726771, 2055373931960246693]);
     assert!(posts.iter().all(|post| post["has_video"] == false));
 }

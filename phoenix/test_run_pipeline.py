@@ -6,8 +6,11 @@ import pytest
 
 from run_pipeline import (
     _hash_ids,
+    build_candidate_sources,
     build_pipeline_result,
     load_user_sequence,
+    map_thunder_posts_to_corpus_indices,
+    union_candidate_indices,
     write_pipeline_result,
 )
 
@@ -70,6 +73,66 @@ def test_load_user_sequence_rejects_unsupported_action(tmp_path):
         load_user_sequence(sequence_file, num_actions=19)
 
 
+def test_maps_thunder_post_ids_to_corpus_indices():
+    corpus_post_ids = np.array([30, 10, 20], dtype=np.int64)
+    thunder_posts = [{"post_id": 10}, {"post_id": 30}]
+
+    indices = map_thunder_posts_to_corpus_indices(thunder_posts, corpus_post_ids)
+
+    np.testing.assert_array_equal(indices, np.array([1, 0], dtype=np.int64))
+
+
+def test_rejects_thunder_post_ids_missing_from_corpus():
+    corpus_post_ids = np.array([10, 20], dtype=np.int64)
+    thunder_posts = [{"post_id": 10}, {"post_id": 99}]
+
+    with pytest.raises(ValueError, match=r"1 Thunder post IDs.*\[99\]"):
+        map_thunder_posts_to_corpus_indices(thunder_posts, corpus_post_ids)
+
+
+def test_empty_thunder_input_returns_empty_integer_indices():
+    indices = map_thunder_posts_to_corpus_indices([], np.array([10, 20]))
+
+    assert indices.dtype == np.int64
+    assert indices.shape == (0,)
+
+
+def test_unions_candidates_in_source_order_and_removes_duplicates():
+    retrieval_indices = np.array([4, 2, 1], dtype=np.int64)
+    thunder_indices = np.array([2, 3, 3], dtype=np.int64)
+
+    combined = union_candidate_indices(retrieval_indices, thunder_indices)
+
+    np.testing.assert_array_equal(combined, np.array([4, 2, 1, 3], dtype=np.int64))
+
+
+def test_union_without_thunder_preserves_retrieval_indices():
+    retrieval_indices = np.array([4, 2, 1], dtype=np.int64)
+
+    combined = union_candidate_indices(
+        retrieval_indices, np.array([], dtype=np.int64)
+    )
+
+    np.testing.assert_array_equal(combined, retrieval_indices)
+
+
+def test_attributes_candidates_to_every_contributing_source():
+    retrieval_indices = np.array([4, 2, 1], dtype=np.int64)
+    thunder_indices = np.array([2, 3], dtype=np.int64)
+    candidate_indices = union_candidate_indices(retrieval_indices, thunder_indices)
+
+    sources = build_candidate_sources(
+        candidate_indices, retrieval_indices, thunder_indices
+    )
+
+    assert sources == [
+        ["phoenix_retrieval"],
+        ["phoenix_retrieval", "thunder"],
+        ["phoenix_retrieval"],
+        ["thunder"],
+    ]
+
+
 def test_pipeline_result_contains_every_ranked_candidate_and_writes_json(tmp_path):
     probabilities = np.zeros((2, 19), dtype=np.float32)
     probabilities[0, [1, 4, 5, 6, 11, 13]] = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
@@ -87,6 +150,7 @@ def test_pipeline_result_contains_every_ranked_candidate_and_writes_json(tmp_pat
         probabilities=probabilities,
         weighted_scores=np.array([0.2, 0.4]),
         ranked_indices=np.array([1, 0]),
+        candidate_sources=[["phoenix_retrieval"], ["thunder"]],
     )
 
     assert result["retrieved_count"] == 2
@@ -95,6 +159,8 @@ def test_pipeline_result_contains_every_ranked_candidate_and_writes_json(tmp_pat
         1001,
     ]
     assert result["ranked_candidates"][0]["retrieval_rank"] == 2
+    assert result["ranked_candidates"][0]["sources"] == ["thunder"]
+    assert result["ranked_candidates"][1]["sources"] == ["phoenix_retrieval"]
     assert result["ranked_candidates"][1]["topics"] == ["Sports", "NBA"]
 
     output_path = write_pipeline_result(tmp_path / "nested" / "results.json", result)

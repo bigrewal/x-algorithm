@@ -293,3 +293,17 @@ engagement probabilities.
 ```shell
 uv run pytest
 ```
+
+
+### Run locally:
+
+```shell
+cd phoenix
+
+uv run run_pipeline.py \
+  --artifacts_dir artifacts/oss-phoenix-artifacts \
+  --output_file results/my_results.json \
+  --top_k_retrieval 200 \
+  --top_k_display 10
+
+```

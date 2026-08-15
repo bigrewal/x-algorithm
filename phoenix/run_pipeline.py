@@ -104,6 +104,71 @@ def positive_int(value):
     return parsed
 
 
+def map_thunder_posts_to_corpus_indices(thunder_posts, corpus_post_ids):
+    """Validate Thunder posts and map their IDs to aligned corpus rows."""
+    if not isinstance(thunder_posts, list):
+        raise ValueError("Thunder input must be a JSON array")
+
+    corpus_index_by_post_id = {
+        int(post_id): index for index, post_id in enumerate(corpus_post_ids)
+    }
+    thunder_post_ids = []
+    for item_number, post in enumerate(thunder_posts, start=1):
+        if not isinstance(post, dict):
+            raise ValueError(f"Thunder input item {item_number} must be an object")
+        post_id = post.get("post_id")
+        if isinstance(post_id, bool) or not isinstance(post_id, int):
+            raise ValueError(
+                f"Thunder input item {item_number} post_id must be an integer"
+            )
+        thunder_post_ids.append(post_id)
+
+    missing_post_ids = [
+        post_id
+        for post_id in thunder_post_ids
+        if post_id not in corpus_index_by_post_id
+    ]
+    if missing_post_ids:
+        raise ValueError(
+            f"{len(missing_post_ids)} Thunder post IDs are missing "
+            f"from the Phoenix corpus: {missing_post_ids[:10]}"
+        )
+
+    return np.asarray(
+        [corpus_index_by_post_id[post_id] for post_id in thunder_post_ids],
+        dtype=np.int64,
+    )
+
+
+def union_candidate_indices(retrieval_indices, thunder_indices):
+    """Preserve retrieval order and append only new Thunder corpus rows."""
+    combined_indices = []
+    seen = set()
+    for raw_index in (*retrieval_indices, *thunder_indices):
+        index = int(raw_index)
+        if index not in seen:
+            seen.add(index)
+            combined_indices.append(index)
+    return np.asarray(combined_indices, dtype=np.int64)
+
+
+def build_candidate_sources(candidate_indices, retrieval_indices, thunder_indices):
+    """Return every source that contributed each combined corpus row."""
+    retrieval_set = set(map(int, retrieval_indices))
+    thunder_set = set(map(int, thunder_indices))
+    return [
+        [
+            source
+            for source, source_indices in (
+                ("phoenix_retrieval", retrieval_set),
+                ("thunder", thunder_set),
+            )
+            if int(index) in source_indices
+        ]
+        for index in candidate_indices
+    ]
+
+
 def load_user_sequence(sequence_file, num_actions):
     """Load and validate a local Phoenix user-history JSON document."""
     path = Path(sequence_file).expanduser().resolve()
@@ -184,6 +249,7 @@ def build_pipeline_result(
     probabilities,
     weighted_scores,
     ranked_indices,
+    candidate_sources,
 ):
     """Build a JSON-serializable result containing every ranked candidate."""
     candidates = []
@@ -197,6 +263,7 @@ def build_pipeline_result(
                 "retrieval_rank": index + 1,
                 "post_id": post_id,
                 "author_id": int(ret_author_ids[index]),
+                "sources": candidate_sources[index],
                 "topics": [
                     topic.strip()
                     for topic in topic_text.split(",")
@@ -333,6 +400,13 @@ def main():
         default=str(DEFAULT_OUTPUT_FILE),
         help="Ranked-result JSON path. Default: phoenix/results/phoenix_results.json",
     )
+
+    parser.add_argument(
+        "--thunder_input",
+        default=None,
+        help="Optional Thunder in-network candidate JSON",
+    )
+
     parser.add_argument("--top_k_retrieval", type=positive_int, default=200)
     parser.add_argument("--top_k_display", type=positive_int, default=30)
     args = parser.parse_args()
@@ -372,6 +446,16 @@ def main():
     corpus_author_ids = corpus["author_ids"]
     corpus_topics = corpus.get("topics", np.array([""] * len(corpus_post_ids)))
     log.info("  %d posts, repr shape %s", len(corpus_post_ids), corpus_repr.shape)
+
+    thunder_indices = np.array([], dtype=np.int64)
+    if args.thunder_input:
+        log.info("Loading Thunder input from %s", args.thunder_input)
+        with open(args.thunder_input, encoding="utf-8") as input_file:
+            thunder_input = json.load(input_file)
+        thunder_indices = map_thunder_posts_to_corpus_indices(
+            thunder_input, corpus_post_ids
+        )
+        log.info("  Validated %d Thunder candidates", len(thunder_indices))
 
     log.info("Loading user sequence from %s", seq_file)
     seq = load_user_sequence(seq_file, num_actions)
@@ -456,17 +540,32 @@ def main():
     user_repr = ret_fn.apply(ret_params, batch, emb_batch, dummy_gn, dummy_gn)
     log.info("  User repr norm=%.4f", float(jnp.linalg.norm(user_repr)))
 
-    TOP_K = min(args.top_k_retrieval, len(corpus_post_ids))
+    retrieval_count = min(args.top_k_retrieval, len(corpus_post_ids))
     scores = corpus_repr @ np.asarray(user_repr[0])
-    top_idx = np.argpartition(scores, -TOP_K)[-TOP_K:]
+    top_idx = np.argpartition(scores, -retrieval_count)[-retrieval_count:]
     top_idx = top_idx[np.argsort(-scores[top_idx])]
-    ret_post_ids = corpus_post_ids[top_idx]
-    ret_author_ids = corpus_author_ids[top_idx]
-    ret_scores = scores[top_idx]
-    ret_topics = [str(corpus_topics[i]) for i in top_idx]
-    log.info("  Retrieved %d (score range: %.4f - %.4f)", TOP_K, ret_scores[-1], ret_scores[0])
+    retrieval_scores = scores[top_idx]
+    log.info(
+        "  Retrieved %d (score range: %.4f - %.4f)",
+        retrieval_count,
+        retrieval_scores[-1],
+        retrieval_scores[0],
+    )
 
-    log.info("Ranking %d candidates...", TOP_K)
+    candidate_indices = union_candidate_indices(top_idx, thunder_indices)
+
+    candidate_sources = build_candidate_sources(
+        candidate_indices, top_idx, thunder_indices
+    )
+    candidate_count = len(candidate_indices)
+    thunder_additions = candidate_count - retrieval_count
+    ret_post_ids = corpus_post_ids[candidate_indices]
+    ret_author_ids = corpus_author_ids[candidate_indices]
+    ret_scores = scores[candidate_indices]
+    ret_topics = [str(corpus_topics[i]) for i in candidate_indices]
+    log.info("  Added %d unique Thunder candidates", thunder_additions)
+
+    log.info("Ranking %d candidates...", candidate_count)
     rank_model_config = build_model_config(rank_cfg, PhoenixModelConfig)
 
     def rank_forward(b, e):
@@ -479,8 +578,8 @@ def main():
     rank_hist_author_h = rank_hash_author(history_author_ids).reshape(1, hist_len, -1)
 
     all_probs = []
-    for i in range(0, TOP_K, cand_len):
-        j = min(i + cand_len, TOP_K)
+    for i in range(0, candidate_count, cand_len):
+        j = min(i + cand_len, candidate_count)
         cs = j - i
         cph = rank_hash_item(ret_post_ids[i:j]).reshape(1, cs, -1)
         cah = rank_hash_author(ret_author_ids[i:j]).reshape(1, cs, -1)
@@ -529,15 +628,20 @@ def main():
         probabilities=all_probs,
         weighted_scores=weighted,
         ranked_indices=ranked,
+        candidate_sources=candidate_sources,
     )
     output_path = write_pipeline_result(args.output_file, pipeline_result)
-    log.info("Wrote %d ranked candidates to %s", TOP_K, output_path)
+    log.info("Wrote %d ranked candidates to %s", candidate_count, output_path)
 
-    DISPLAY = min(args.top_k_display, TOP_K)
+    DISPLAY = min(args.top_k_display, candidate_count)
     print("\n" + "=" * 120)
     print(f"PIPELINE RESULTS — User {user_id}")
     print(f"History: {len(history)} items | Corpus: {len(corpus_post_ids)} posts")
-    print(f"Retrieved top {TOP_K} → Ranked by engagement model")
+    print(
+        f"Phoenix retrieval: {retrieval_count} | "
+        f"Unique Thunder additions: {thunder_additions} | "
+        f"Ranked: {candidate_count}"
+    )
     print("=" * 120)
     print(
         f"{'Rank':<5} {'Score':<8} {'Ret':<7} {'Fav':<7} {'Reply':<7} "
